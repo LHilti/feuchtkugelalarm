@@ -1,0 +1,11 @@
+name = "feuchtkugelalarm"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "feuchtkugelalarm"
+database_id = "HIER_ID_AUS_wrangler_d1_create_EINTRAGEN"
+
+[triggers]
+crons = ["*/5 * * * *"]   # Offline-Pruefung alle 5 Minuten
