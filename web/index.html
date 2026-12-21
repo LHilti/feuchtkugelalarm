@@ -57,8 +57,9 @@ async function load(){let r;try{r=await api("/api/data?range="+$("range").value)
  const f=$("f");if(!f.dataset.done){for(const k of Object.keys(s))if(f[k])f[k].value=s[k];f.dataset.done=1}
  draw()}
 function draw(){const c=$("c"),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;const g=c.getContext("2d");g.scale(dpr,dpr);
- const S=D.series;g.clearRect(0,0,W,H);const cs=getComputedStyle(document.body);const mut=cs.getPropertyValue("--mut"),line=cs.getPropertyValue("--line");
- if(S.length<2){g.fillStyle=mut;g.fillText("Noch zu wenige Daten",20,30);return}
+ const S=D.series.slice();g.clearRect(0,0,W,H);const cs=getComputedStyle(document.body);const mut=cs.getPropertyValue("--mut"),line=cs.getPropertyValue("--line");
+ if(!S.length){g.fillStyle=mut;g.fillText("Noch keine Daten – warte auf die erste Messung des ESP",20,30);return}
+ if(S.length===1)S.push({...S[0],ts:S[0].ts+60});
  const pad={l:36,r:36,t:10,b:22},w=W-pad.l-pad.r,h=H-pad.t-pad.b;
  const temps=S.flatMap(p=>[p.t,p.wb]).concat(D.settings.alarm_wb);let lo=Math.floor(Math.min(...temps)-1),hi=Math.ceil(Math.max(...temps)+1);
  const x0=S[0].ts,x1=S[S.length-1].ts,X=t=>pad.l+(t-x0)/(x1-x0)*w,Y=v=>pad.t+h-(v-lo)/(hi-lo)*h,Yh=v=>pad.t+h-v/100*h;
