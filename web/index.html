@@ -17,7 +17,8 @@ form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1
 label input{width:100%}small{color:var(--mut)}
 canvas{width:100%;height:280px;display:block}
 .leg{display:flex;gap:14px;font-size:13px;color:var(--mut);margin-top:6px}.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
-</style></head><body><main>
+.login{position:fixed;inset:0;background:var(--bg);display:none;place-items:center;z-index:9}.login form{display:grid;gap:12px;width:min(320px,90vw)}
+</style></head><body><div class="login" id="login"><form id="lform"><h1>🌡️ Feuchtkugelalarm</h1><input id="lpw" type="password" placeholder="Passwort" autocomplete="current-password" required><button class="p" type="submit">Anmelden</button><small id="lmsg" style="color:var(--bad)"></small></form></div><main>
 <div class="bar"><h1>🌡️ Feuchtkugelalarm</h1><span id="status" class="badge off">…</span></div>
 <div class="card"><div class="tiles">
 <div class="tile"><div class="v" id="vwb">–</div><div class="l">Feuchtkugel °C</div></div>
@@ -41,12 +42,13 @@ canvas{width:100%;height:280px;display:block}
 </form><small id="msg"></small>
 <p><small>Offsets werden auf die Rohdaten angewandt (Anzeige, Verlauf und Alarm). Aktuelle Rohwerte: <span id="raw">–</span>. Das neue Intervall übernimmt der ESP bei der nächsten Messung.</small></p></div>
 </main><script>
-const q=new URLSearchParams(location.search);if(q.get("api"))localStorage.api=q.get("api").replace(/\/$/,"");
-let API=localStorage.api||"";
+const API="https://feuchtkugelalarm.hilti-lukas.workers.dev";
 let pw=localStorage.pw||"";const $=id=>document.getElementById(id);let D=null;
-async function api(path,opt={}){if(!API){API=(prompt("Worker-URL (z. B. https://feuchtkugelalarm.NAME.workers.dev):")||"").replace(/\/$/,"");localStorage.api=API}path=API+path;opt.headers={...(opt.headers||{}),Authorization:"Bearer "+pw};
- let r=await fetch(path,opt);if(r.status===401){pw=prompt("Passwort:")||"";localStorage.pw=pw;r=await fetch(path,{...opt,headers:{...opt.headers,Authorization:"Bearer "+pw}})}return r}
-async function load(){const r=await api("/api/data?range="+$("range").value);if(!r.ok){$("status").textContent="Login nötig";return}
+function showLogin(msg){$("login").style.display="grid";$("lmsg").textContent=msg||"";$("lpw").focus()}
+$("lform").onsubmit=e=>{e.preventDefault();pw=$("lpw").value.trim();localStorage.pw=pw;$("login").style.display="none";load()};
+async function api(path,opt={}){opt.headers={...(opt.headers||{}),Authorization:"Bearer "+pw};return fetch(API+path,opt)}
+async function load(){let r;try{r=await api("/api/data?range="+$("range").value)}catch(e){$("status").textContent="Server nicht erreichbar";return}
+ if(r.status===401){$("status").textContent="Login nötig";showLogin(pw?"Passwort falsch":"");return}if(!r.ok){$("status").textContent="Fehler "+r.status;return}
  D=await r.json();const L=D.latest,s=D.settings;
  if(L){$("vwb").textContent=L.wb.toFixed(1);$("vt").textContent=L.t.toFixed(1);$("vh").textContent=L.h.toFixed(0);
   const age=Math.round((D.now-L.ts)/60);$("vage").textContent=age<1?"gerade eben":"vor "+age+" Min.";$("vrssi").textContent=(L.rssi??"")+" dBm";
