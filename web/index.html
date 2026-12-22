@@ -1,5 +1,6 @@
 <!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Feuchtkugelalarm</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="theme-color" content="#1b3a6b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Feuchtkugel">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--fg:#1c2330;--mut:#6b7585;--line:#e3e6ec;--ok:#1f9d55;--bad:#d93025;--wb:#d93025;--t:#e08a00;--h:#2b6cdf}
 @media(prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e8ecf3;--mut:#93a0b4;--line:#2b3340}}
@@ -29,6 +30,9 @@ canvas{width:100%;height:280px;display:block}
 <div class="card"><div class="bar"><h2>Verlauf</h2><select id="range"><option value="6h">6 Std.</option><option value="24h" selected>24 Std.</option><option value="7d">7 Tage</option><option value="30d">30 Tage</option><option value="365d">1 Jahr</option></select></div>
 <canvas id="c"></canvas>
 <div class="leg"><span><i style="background:var(--wb)"></i>Feuchtkugel</span><span><i style="background:var(--t)"></i>Temperatur</span><span><i style="background:var(--h)"></i>Feuchte (%)</span><span>— — Alarmgrenze</span></div></div>
+<div class="card"><h2>Push-Benachrichtigung (dieses Gerät)</h2>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="p" id="pon" type="button">Aktivieren</button><button id="ptest" type="button" style="display:none">Test-Push</button><button id="poff" type="button" style="display:none">Deaktivieren</button></div>
+<p><small id="pmsg"></small></p></div>
 <div class="card"><h2>Einstellungen</h2>
 <form id="f">
 <label>Alarm, wenn Feuchtkugel<select name="alarm_mode"><option value="below">unter den Grenzwert fällt (Frost)</option><option value="above">über den Grenzwert steigt (Hitze)</option></select></label>
@@ -48,13 +52,14 @@ let pw=localStorage.pw||"";const $=id=>document.getElementById(id);let D=null;
 function showLogin(msg){$("login").style.display="grid";$("lmsg").textContent=msg||"";$("lpw").focus()}
 $("lform").onsubmit=e=>{e.preventDefault();pw=$("lpw").value.trim();localStorage.pw=pw;$("login").style.display="none";load()};
 async function api(path,opt={}){opt.headers={...(opt.headers||{}),Authorization:"Bearer "+pw};return fetch(API+path,opt)}
-async function load(){let r;try{r=await api("/api/data?range="+$("range").value)}catch(e){$("status").textContent="Server nicht erreichbar";return}
+async function load(){let r;try{r=await api("/api/data?range="+$("range").value)}catch(e){const c=localStorage["d"+$("range").value];if(c){D=JSON.parse(c);D.offline=1;render()}else $("status").textContent="Keine Verbindung";return}
  if(r.status===401){$("status").textContent="Login nötig";showLogin(pw?"Passwort falsch":"");return}if(!r.ok){$("status").textContent="Fehler "+r.status;return}
- D=await r.json();const L=D.latest,s=D.settings;
+ D=await r.json();try{localStorage["d"+$("range").value]=JSON.stringify(D)}catch(e){}render()}
+function render(){const L=D.latest,s=D.settings;
  if(L){$("vwb").textContent=L.wb.toFixed(1);$("vt").textContent=L.t.toFixed(1);$("vh").textContent=L.h.toFixed(0);
-  const age=Math.round((D.now-L.ts)/60);$("vage").textContent=age<1?"gerade eben":"vor "+age+" Min.";$("vrssi").textContent=(L.rssi??"")+" dBm";
+  const age=Math.round(((D.offline?Date.now()/1000:D.now)-L.ts)/60);$("vage").textContent=age<1?"gerade eben":"vor "+age+" Min.";$("vrssi").textContent=(L.rssi??"")+" dBm";
   $("raw").textContent=L.t_raw.toFixed(1)+" °C / "+L.h_raw.toFixed(1)+" %";
-  const off=age>s.offline_min,al=s.alarm_active;$("status").textContent=off?"Sensor offline":al?"ALARM":"OK";$("status").className="badge "+(off?"off":al?"bad":"")}
+  const off=age>s.offline_min,al=s.alarm_active;$("status").textContent=D.offline?"Offline – letzter Stand":off?"Sensor offline":al?"ALARM":"OK";$("status").className="badge "+(off?"off":al?"bad":"")}
  const f=$("f");if(!f.dataset.done){for(const k of Object.keys(s))if(f[k])f[k].value=s[k];f.dataset.done=1}
  draw()}
 function draw(){const c=$("c"),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;const g=c.getContext("2d");g.scale(dpr,dpr);
@@ -74,5 +79,24 @@ $("range").onchange=load;addEventListener("resize",()=>D&&draw());
 $("f").onsubmit=async e=>{e.preventDefault();const o={};new FormData(e.target).forEach((v,k)=>o[k]=v);
  const r=await api("/api/settings",{method:"POST",body:JSON.stringify(o)});$("msg").textContent=r.ok?"Gespeichert ✓":"Fehler: "+(await r.json()).error;load()};
 $("tm").onclick=async()=>{const r=await api("/api/test-mail",{method:"POST"});$("msg").textContent=(await r.json()).ok?"Testmail gesendet ✓":"Senden fehlgeschlagen (E-Mail/RESEND_API_KEY prüfen)"};
+
+// ---- PWA + Push ----
+const ios=/iphone|ipad|ipod/i.test(navigator.userAgent),standalone=navigator.standalone||matchMedia("(display-mode: standalone)").matches;
+const pm=t=>$("pmsg").textContent=t;
+const u8=s=>{const p="=".repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(b,c=>c.charCodeAt(0))};
+async function pstate(){
+ if(!("serviceWorker" in navigator)||!("PushManager" in window)){pm(ios&&!standalone?"Auf dem iPhone: Seite in Safari öffnen → Teilen → „Zum Home-Bildschirm“, dann die App von dort starten und hier aktivieren.":"Dieser Browser unterstützt keine Push-Nachrichten.");$("pon").style.display="none";return}
+ const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();
+ $("pon").style.display=sub?"none":"";$("ptest").style.display=$("poff").style.display=sub?"":"none";
+ if(sub)pm("Push ist auf diesem Gerät aktiv ✓");else if(ios&&!standalone)pm("Tipp: Auf dem iPhone zuerst Teilen → „Zum Home-Bildschirm“, App von dort öffnen, dann aktivieren.")}
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(pstate).catch(e=>pm("Service Worker: "+e.message));
+$("pon").onclick=async()=>{try{
+ if(await Notification.requestPermission()!=="granted"){pm("Mitteilungen wurden nicht erlaubt (iPhone: Einstellungen → Mitteilungen → Feuchtkugel).");return}
+ const k=await(await api("/api/push/key")).json(),reg=await navigator.serviceWorker.ready;
+ const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(k.key)});
+ const r=await api("/api/push/subscribe",{method:"POST",body:JSON.stringify(sub.toJSON())});
+ if(!r.ok)throw new Error("Server "+r.status);pstate()}catch(e){pm("Fehler: "+e.message)}};
+$("ptest").onclick=async()=>{const r=await(await api("/api/push/test",{method:"POST"})).json();pm(r.sent?"Test-Push gesendet ✓":"Senden fehlgeschlagen")};
+$("poff").onclick=async()=>{const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();if(sub){await api("/api/push/unsubscribe",{method:"POST",body:JSON.stringify({endpoint:sub.endpoint})});await sub.unsubscribe()}pstate()};
 load();setInterval(load,60000);
 </script></body></html>
