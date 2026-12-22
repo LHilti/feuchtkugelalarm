@@ -1,7 +1,7 @@
 // Feuchtkugelalarm - Cloudflare Worker (API + Web-App + Alarm-Mails)
 // Secrets: DEVICE_KEY, ADMIN_PASSWORD, RESEND_API_KEY ; optional Var: MAIL_FROM
 
-const DEFAULTS = { alarm_wb: 28, hysteresis: 1, email: "", t_offset: 0, h_offset: 0, interval: 60, offline_min: 15 };
+const DEFAULTS = { alarm_wb: 28, alarm_mode: "above", hysteresis: 1, email: "", t_offset: 0, h_offset: 0, interval: 60, offline_min: 15 };
 
 // Feuchtkugeltemperatur nach Stull (2011), gueltig ca. RH 5-99 %, -20..50 C
 export function wetBulb(T, RH) {
@@ -13,7 +13,7 @@ export function wetBulb(T, RH) {
 async function getSettings(db) {
   const { results } = await db.prepare("SELECT k,v FROM settings").all();
   const s = { ...DEFAULTS, alarm_active: 0, offline_notified: 0 };
-  for (const { k, v } of results) s[k] = isNaN(Number(v)) || k === "email" ? v : Number(v);
+  for (const { k, v } of results) s[k] = isNaN(Number(v)) || k === "email" || k === "alarm_mode" ? v : Number(v);
   return s;
 }
 const setKV = (db, k, v) => db.prepare("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(k, String(v)).run();
@@ -44,13 +44,16 @@ async function ingest(req, env) {
   const s = await getSettings(env.DB);
   const t = b.t + s.t_offset, h = Math.min(100, Math.max(0, b.h + s.h_offset));
   const wb = wetBulb(t, h);
-  const info = `Temperatur: ${t.toFixed(1)} °C\nLuftfeuchte: ${h.toFixed(1)} %\nFeuchtkugeltemperatur: ${wb.toFixed(1)} °C\nGrenzwert: ${s.alarm_wb} °C`;
-  if (!s.alarm_active && wb >= s.alarm_wb) {
+  const below = s.alarm_mode === "below";   // "below": Alarm, wenn die Feuchtkugel UNTER den Grenzwert faellt (Frost)
+  const info = `Temperatur: ${t.toFixed(1)} °C\nLuftfeuchte: ${h.toFixed(1)} %\nFeuchtkugeltemperatur: ${wb.toFixed(1)} °C\nGrenzwert: ${below ? "≤" : "≥"} ${s.alarm_wb} °C`;
+  const triggered = below ? wb <= s.alarm_wb : wb >= s.alarm_wb;
+  const cleared = below ? wb > s.alarm_wb + s.hysteresis : wb < s.alarm_wb - s.hysteresis;
+  if (!s.alarm_active && triggered) {
     await setKV(env.DB, "alarm_active", 1);
-    await sendMail(env, s.email, `🔥 Feuchtkugelalarm: ${wb.toFixed(1)} °C`, `Grenzwert überschritten!\n\n${info}`);
-  } else if (s.alarm_active && wb < s.alarm_wb - s.hysteresis) {
+    await sendMail(env, s.email, `${below ? "❄️" : "🔥"} Feuchtkugelalarm: ${wb.toFixed(1)} °C`, `Grenzwert ${below ? "unterschritten" : "überschritten"}!\n\n${info}`);
+  } else if (s.alarm_active && cleared) {
     await setKV(env.DB, "alarm_active", 0);
-    await sendMail(env, s.email, `✅ Feuchtkugelalarm: Entwarnung (${wb.toFixed(1)} °C)`, `Wieder unter dem Grenzwert.\n\n${info}`);
+    await sendMail(env, s.email, `✅ Feuchtkugelalarm: Entwarnung (${wb.toFixed(1)} °C)`, `Wieder im Normalbereich.\n\n${info}`);
   }
   if (s.offline_notified) await setKV(env.DB, "offline_notified", 0);
   return json({ ok: true, interval: s.interval });
@@ -83,6 +86,7 @@ async function saveSettings(req, env) {
   for (const k of Object.keys(DEFAULTS)) {
     if (b[k] === undefined) continue;
     if (k === "email") { if (b[k] && !/^\S+@\S+\.\S+$/.test(b[k])) return json({ error: "E-Mail ungültig" }, 400); }
+    else if (k === "alarm_mode") { if (b[k] !== "above" && b[k] !== "below") return json({ error: "Alarmrichtung ungültig" }, 400); }
     else if (!isFinite(Number(b[k]))) return json({ error: `${k} ungültig` }, 400);
     await setKV(env.DB, k, b[k]);
   }
