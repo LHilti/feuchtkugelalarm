@@ -1,17 +1,21 @@
 # Feuchtkugelalarm
 
-ESP32-C3 Super Mini + DHT22/DHT11 (3-Pin-Modul) → HTTPS → Cloudflare Worker (Web-App, Datenbank, Alarm-Mail).
+ESP32-C3 Super Mini + Sensirion **SHT10** (FS400-Sonde, −40…+123 °C) → HTTPS → Cloudflare Worker (API, Datenbank, Alarm-Mail). Oberfläche: GitHub Pages (`web/`).
 
-## Verdrahtung
-| Sensor-Pin | Super Mini |
+## Verdrahtung (SHT10-Sonde)
+| Ader | ESP32-C3 Super Mini |
 |---|---|
-| `+` / VCC | **3V3** (nicht 5V!) |
-| `OUT` / `S` / DATA | **GPIO4** |
-| `-` / GND | **G** |
+| Rot (VCC) | **3V3** (nicht 5V!) |
+| Schwarz (GND) | **G** |
+| Grün (DATA) | **GPIO6** |
+| Gelb (SCK) | **GPIO7** |
 
-Die Beschriftung/Reihenfolge der drei Pins variiert je nach Modul – nach dem Aufdruck gehen, nicht nach der Position.
-Das 3-Pin-Modul hat den nötigen Pull-up-Widerstand schon drauf. Bei 5V-Versorgung würde der Datenpin 5V liefern – das vertragen die GPIOs des C3 nicht.
-Meidet GPIO2, 8, 9 (Strapping-Pins, 8 = Onboard-LED).
+Der SHT10 ist kein I²C-Sensor, sondern nutzt das Sensirion-2-Draht-Protokoll (Treiber ist in der Firmware). Die Zuordnung wurde mit `firmware/sensorscan` verifiziert. Meide GPIO2, 8, 9 (Strapping-Pins).
+
+## Firmware
+- `firmware/feuchtkugelalarm` – Hauptprogramm. WLAN-Daten und Schlüssel in `secrets.h` (Vorlage `secrets.example.h`, nicht im Repo). Mehrere WLANs möglich.
+- `firmware/sensorscan` – Diagnose: findet heraus, welcher Sensor an welchen Pins hängt.
+- Flashen: `arduino-cli compile --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc -u -p COM7 feuchtkugelalarm`
 
 ## Wie der ESP ins Internet kommt – Optionen
 | Option | Aufwand | Bewertung |
@@ -32,7 +36,7 @@ Der C3 (4 MB Flash, WLAN + TLS) schafft HTTPS locker. Der Alarm läuft **auf dem
 4. Secrets setzen: `wrangler secret put DEVICE_KEY`, `ADMIN_PASSWORD`, `RESEND_API_KEY`
    (Resend-Konto gratis auf resend.com; ohne eigene Domain kann an die Adresse des Resend-Kontos gesendet werden)
 5. `wrangler deploy` → URL notieren
-6. In `firmware/feuchtkugelalarm/feuchtkugelalarm.ino` WLAN, `SERVER_URL`, `DEVICE_KEY` eintragen, Bibliotheken installieren, flashen.
+6. `firmware/feuchtkugelalarm/secrets.h` aus `secrets.example.h` anlegen (WLAN, `SERVER_URL`, `DEVICE_KEY`), Bibliothek ArduinoJson installieren, flashen.
 7. Web-App öffnen, Admin-Passwort eingeben, Grenzwert + E-Mail setzen, Testmail drücken.
 
 ## Funktionen
